@@ -1,4 +1,6 @@
-# Meme Battle
+<p align="center">
+  <img src="docs/banner.png" width="100%" alt="Meme Battle — a self-hosted party game: caption meme templates under time pressure, vote on each other's memes, win. Screenshot gallery below.">
+</p>
 
 [![CI](https://github.com/nschmidtdev/MemeBattle/actions/workflows/ci.yml/badge.svg)](https://github.com/nschmidtdev/MemeBattle/actions/workflows/ci.yml)
 [![Docker image](https://github.com/nschmidtdev/MemeBattle/actions/workflows/docker.yml/badge.svg)](https://github.com/nschmidtdev/MemeBattle/actions/workflows/docker.yml)
