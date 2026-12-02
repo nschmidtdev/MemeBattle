@@ -38,6 +38,20 @@ function release(socket: Socket) {
   unbind(socket)
 }
 
+/**
+ * Finish joining a lobby whose player has already been added (by `lobby.join`
+ * or `addPlayerPublic`): bind the socket, announce the roster change, confirm
+ * the seat, and send the phase snapshot. `announce` is false for a lobby just
+ * created by `createLobby`, whose roster broadcast already went out before the
+ * socket was bound.
+ */
+function completeJoin(socket: Socket, lobby: Lobby, playerId: string, announce = true) {
+  bind(socket, lobby, playerId)
+  if (announce) lobby.broadcast(Events.LobbyUpdate, lobby.fullLobbyUpdate())
+  socket.emit(Events.LobbyJoined, { code: lobby.code, playerId })
+  lobby.resume(socket.id, playerId)
+}
+
 function emitError(socket: Socket, message: string) {
   socket.emit(Events.Error, { message })
 }
@@ -70,6 +84,11 @@ function guard<Args extends unknown[]>(
 export function initSockets(io: Server): () => void {
   const lobbies = new Map<string, Lobby>()
   const timerHandles: NodeJS.Timeout[] = []
+
+  /** The current public lobby list, in a stable shape for the client list. */
+  function publicLobbyList() {
+    return [...lobbies.values()].filter((l) => l.isPublic).map((l) => l.publicInfo())
+  }
 
   /** Enforce the global lobby cap and the per-socket create cooldown. */
   function canCreateLobby(socket: Socket): boolean {
@@ -113,8 +132,7 @@ export function initSockets(io: Server): () => void {
     socket.on(
       Events.PublicList,
       guard(socket, Events.PublicList, () => {
-        const list = [...lobbies.values()].filter((l) => l.isPublic).map((l) => l.publicInfo())
-        socket.emit(Events.PublicLobbies, { lobbies: list })
+        socket.emit(Events.PublicLobbies, { lobbies: publicLobbyList() })
       }),
     )
 
@@ -151,10 +169,7 @@ export function initSockets(io: Server): () => void {
             emitError(socket, res.error ?? 'Could not join lobby.')
             return
           }
-          bind(socket, lobby, res.player.id)
-          lobby.broadcast(Events.LobbyUpdate, lobby.fullLobbyUpdate())
-          socket.emit(Events.LobbyJoined, { code: lobby.code, playerId: res.player.id })
-          lobby.resume(socket.id, res.player.id)
+          completeJoin(socket, lobby, res.player.id)
         } else if (data?.create === true) {
           const created = createLobby(
             sanitizeUsername(String(data.lobbyName ?? 'Meme Lobby')),
@@ -165,9 +180,7 @@ export function initSockets(io: Server): () => void {
           )
           if (!created) return
           await created.lobby.refreshAdultPacks(false)
-          bind(socket, created.lobby, created.player.id)
-          socket.emit(Events.LobbyJoined, { code: created.lobby.code, playerId: created.player.id })
-          created.lobby.resume(socket.id, created.player.id)
+          completeJoin(socket, created.lobby, created.player.id, false)
         } else {
           // Quick play: join an existing public lobby with room, or create one.
           let target: Lobby | undefined = [...lobbies.values()].find(
@@ -192,10 +205,7 @@ export function initSockets(io: Server): () => void {
             await target.refreshAdultPacks(false)
           }
           if (!player) return
-          bind(socket, target, player.id)
-          target.broadcast(Events.LobbyUpdate, target.fullLobbyUpdate())
-          socket.emit(Events.LobbyJoined, { code: target.code, playerId: player.id })
-          target.resume(socket.id, player.id)
+          completeJoin(socket, target, player.id)
         }
       }),
     )
@@ -347,8 +357,7 @@ export function initSockets(io: Server): () => void {
   // Re-broadcast the public list periodically so the start page stays fresh.
   timerHandles.push(
     setInterval(() => {
-      const list = [...lobbies.values()].filter((l) => l.isPublic).map((l) => l.publicInfo())
-      io.emit(Events.PublicLobbies, { lobbies: list })
+      io.emit(Events.PublicLobbies, { lobbies: publicLobbyList() })
     }, PUBLIC_LIST_INTERVAL_MS),
   )
 

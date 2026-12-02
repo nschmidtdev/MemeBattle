@@ -11,7 +11,6 @@ import type {
   Phase,
   PlayerInfo,
   RankingEntry,
-  RoundBuddyPick,
   RoundResult,
   TemplateData,
   VoteTally,
@@ -23,17 +22,13 @@ import {
   DEFAULT_REROLLS,
   Events,
   GAME_MODES,
-  LINE_BOUNDS,
   MAX_LINES,
   MAX_REROLLS,
   MAX_TEXT_LEN,
-  ROTATION_BOUNDS,
   SHORT_TEXT_MAX,
-  TEXT_WIDTH_BOUNDS,
 } from '../lib/types'
-import { normalizeMemePadding } from '../lib/meme'
-import { MEME_BUDDY_POINTS, computeBuddyOutcome, computeScore } from '../lib/scoring'
-import type { BuddyPickInput } from '../lib/scoring'
+import { normalizeFreeformLine, normalizeMemePadding } from '../lib/meme'
+import { assembleRoundResult } from '../lib/roundResult'
 import { loadAdultPackIds, loadTemplates } from './templates'
 import { snapCaptionTime } from '../lib/timing'
 
@@ -876,110 +871,33 @@ export class Lobby {
 
   private endVoting() {
     this.clearTimers()
-    const relaxed = this.settings.mode === 'relaxed'
-    const multiplier = this.roundRule === 'double' ? 2 : 1
-    const voteScored = this.memes.map((meme, index) => {
-      const votes = this.tallies.get(index) ?? { up: 0, down: 0, meh: 0 }
-      return {
-        meme,
-        index,
-        votes,
-        voteScore: relaxed ? 0 : computeScore(votes) * multiplier,
-      }
+    const { result } = assembleRoundResult({
+      round: this.round,
+      mode: this.settings.mode,
+      rule: this.roundRule,
+      memes: this.memes,
+      tallies: this.tallies,
+      players: [...this.players.values()].map((pl) => ({
+        id: pl.id,
+        username: pl.username,
+        avatar: pl.avatar,
+        color: pl.color,
+        totalScore: pl.totalScore,
+        buddyIndex: pl.buddyIndex,
+      })),
     })
 
-    // Only picks that resolve to another player's meme count. pickBuddy already
-    // guarantees this; the check also protects against stale picks after a kick.
-    // Relaxed rounds have no scoring, so they ignore Buddy picks entirely.
-    const buddyPicks: Array<{ picker: PlayerState; index: number }> = []
-    const buddyPlayerIds: string[][] = this.memes.map(() => [])
-    if (!relaxed) {
-      for (const pl of this.players.values()) {
-        const index = pl.buddyIndex
-        if (index === null) continue
-        const meme = Number.isInteger(index) ? this.memes[index] : undefined
-        if (!meme || meme.playerId === pl.id) continue
-        buddyPicks.push({ picker: pl, index })
-        buddyPlayerIds[index].push(pl.id)
-      }
-    }
-    const picks: BuddyPickInput[] = buddyPicks.map(({ picker, index }) => ({
-      playerId: picker.id,
-      index,
-    }))
-    const { memeScores, memeBuddyCounts, pickerBonuses } = relaxed
-      ? {
-          memeScores: voteScored.map(() => 0),
-          memeBuddyCounts: voteScored.map(() => 0),
-          pickerBonuses: {} as Record<string, number>,
-        }
-      : computeBuddyOutcome(
-          voteScored.map((entry) => entry.voteScore),
-          picks,
-        )
-    const scored = voteScored.map((entry, index) => ({
-      ...entry,
-      score: memeScores[index],
-      buddyCount: memeBuddyCounts[index],
-      buddyBonus: MEME_BUDDY_POINTS * memeBuddyCounts[index],
-      buddyPlayerIds: buddyPlayerIds[index],
-    }))
-
-    const players: RoundResult['players'] = {}
-    const totals: Record<string, number> = {}
-    const roundTotals: Record<string, number> = {}
+    // Apply the round's points to the running totals (side effect).
     for (const pl of this.players.values()) {
-      players[pl.id] = { username: pl.username, avatar: pl.avatar, color: pl.color }
-      // The picker bonus is earned in addition to the player's own meme score.
-      const entry = scored.find((m) => m.meme.playerId === pl.id)
-      const memeScore = entry ? entry.score : 0
-      const roundTotal = memeScore + (pickerBonuses[pl.id] ?? 0)
+      const roundTotal = result.roundTotals[pl.id]
       pl.totalScore += roundTotal
       pl.roundScores.push(roundTotal)
-      totals[pl.id] = pl.totalScore
-      roundTotals[pl.id] = roundTotal
-    }
-    const buddies: RoundBuddyPick[] = buddyPicks.map(({ picker, index }) => {
-      const target = this.memes[index]
-      return {
-        playerId: picker.id,
-        username: picker.username,
-        targetPlayerId: target.playerId,
-        targetUsername: target.username,
-        index,
-        bonus: pickerBonuses[picker.id] ?? 0,
-      }
-    })
-
-    const result: RoundResult = {
-      round: this.round,
-      gameMode: this.settings.mode,
-      rule: this.roundRule,
-      memes: scored.map(({ meme, index, votes, voteScore, score, buddyBonus, buddyCount, buddyPlayerIds: ids }) => ({
-        index,
-        playerId: meme.playerId,
-        username: meme.username,
-        score,
-        voteScore,
-        buddyBonus,
-        buddyCount,
-        buddyPlayerIds: ids,
-        template: meme.template,
-        submission: meme.submission,
-        up: votes.up,
-        down: votes.down,
-        meh: votes.meh,
-        rank: 1 + scored.filter((entry) => entry.score > score).length,
-      })),
-      totals,
-      roundTotals,
-      buddies,
-      players,
     }
 
     // collect the round's memes (scored) for the final gallery; keep the boxes so
     // legacy fixed-template texts still render in the gallery and downloads
-    for (const { meme, score, buddyCount } of scored) {
+    for (const entry of result.memes) {
+      const meme = this.memes[entry.index]
       this.finalMemes.push({
         playerId: meme.playerId,
         username: meme.username,
@@ -987,8 +905,8 @@ export class Lobby {
         color: meme.color,
         template: meme.template,
         submission: clone(meme.submission),
-        score,
-        buddyCount,
+        score: entry.score,
+        buddyCount: entry.buddyCount,
         round: this.round,
       })
     }
@@ -1084,25 +1002,13 @@ export class Lobby {
       if (textCount++ >= MAX_LINES) break
       texts[k.slice(0, 64)] = v.slice(0, maxTextLen)
     }
-    let lines: FreeformLine[] = []
+    const lines: FreeformLine[] = []
     if (Array.isArray(submission?.lines)) {
-      lines = submission.lines
-        .filter((b) => b && typeof b === 'object' && typeof b.text === 'string')
-        .slice(0, MAX_LINES)
-        .map((b) => ({
-          id: String(b.id ?? '').slice(0, 32) || crypto.randomUUID(),
-          text: String(b.text).slice(0, maxTextLen),
-          x: clampNum(b.x, LINE_BOUNDS.xMin, LINE_BOUNDS.xMax),
-          y: clampNum(b.y, LINE_BOUNDS.yMin, LINE_BOUNDS.yMax),
-          w: clampNum(b.w, TEXT_WIDTH_BOUNDS.min, TEXT_WIDTH_BOUNDS.max),
-          fontSize: clampNum(b.fontSize, LINE_BOUNDS.fontSizeMin, LINE_BOUNDS.fontSizeMax),
-          color: typeof b.color === 'string' ? b.color.slice(0, 20) : '#ffffff',
-          stroke: typeof b.stroke === 'string' ? b.stroke.slice(0, 20) : '#000000',
-          font: typeof b.font === 'string' ? b.font.slice(0, 40) : 'Impact',
-          align: b.align === 'left' || b.align === 'right' ? b.align : 'center',
-          rotation: clampNum(b.rotation, ROTATION_BOUNDS.min, ROTATION_BOUNDS.max),
-          whiteBackground: b.whiteBackground === true,
-        }))
+      for (const rawLine of submission.lines) {
+        if (lines.length >= MAX_LINES) break
+        const line = normalizeFreeformLine(rawLine, maxTextLen, crypto.randomUUID)
+        if (line) lines.push(line)
+      }
     }
     const hasAny =
       Object.values(texts).some((t) => t.trim() !== '') || lines.some((l) => l.text.trim() !== '')
@@ -1298,11 +1204,5 @@ function clampInt(v: unknown, min: number, max: number, fallback = min): number 
         ? Math.floor(Number(v))
         : Number.NaN
   if (!Number.isFinite(n)) return fallback
-  return Math.min(max, Math.max(min, n))
-}
-
-function clampNum(v: unknown, min: number, max: number): number {
-  const n = typeof v === 'number' ? v : Number(v)
-  if (!Number.isFinite(n)) return min
   return Math.min(max, Math.max(min, n))
 }

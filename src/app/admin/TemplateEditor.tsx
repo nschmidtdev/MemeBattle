@@ -14,6 +14,7 @@ import {
 } from '@/lib/types'
 import { randomId } from '@/lib/client'
 import { UPLOAD_ACCEPT } from '@/lib/images'
+import { AdminApiError, adminFetch } from '@/lib/adminClient'
 import MemeView from '@/components/MemeView'
 
 export type AdminTemplate = TemplateData & {
@@ -104,13 +105,14 @@ export default function TemplateEditor({ template, onClose, onSaved, onReload }:
     try {
       const form = new FormData()
       form.append('file', file)
-      const res = await fetch('/api/upload', { method: 'POST', body: form })
-      const data = await res.json().catch(() => ({}))
-      if (res.status === 401) {
-        router.replace('/admin/login')
-        throw new Error('Session expired — please sign in again.')
-      }
-      if (!res.ok) throw new Error(data.error ?? 'Upload failed')
+      const data = await adminFetch<{ key: string }>(
+        '/api/upload',
+        { method: 'POST', body: form },
+        {
+          onUnauthorized: () => router.replace('/admin/login'),
+          errorMessage: 'Upload failed',
+        },
+      )
       setImageKey(data.key)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Upload failed')
@@ -125,34 +127,35 @@ export default function TemplateEditor({ template, onClose, onSaved, onReload }:
     setError(null)
     setConflict(false)
     try {
-      const res = await fetch(`/api/templates/${template.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          imageKey,
-          isFreeform,
-          boxes: isFreeform ? [] : boxes,
-          isActive,
-          // Optimistic concurrency: the server rejects the write with 409 if
-          // another tab changed the template in the meantime.
-          ...(updatedAt ? { updatedAt } : {}),
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (res.status === 401) {
-        router.replace('/admin/login')
-        throw new Error('Session expired — please sign in again.')
-      }
-      if (res.status === 409) {
+      const data = await adminFetch<{ template?: { updatedAt?: string } }>(
+        `/api/templates/${template.id}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            imageKey,
+            isFreeform,
+            boxes: isFreeform ? [] : boxes,
+            isActive,
+            // Optimistic concurrency: the server rejects the write with 409 if
+            // another tab changed the template in the meantime.
+            ...(updatedAt ? { updatedAt } : {}),
+          }),
+        },
+        {
+          onUnauthorized: () => router.replace('/admin/login'),
+          errorMessage: 'Save failed',
+        },
+      )
+      if (typeof data.template?.updatedAt === 'string') setUpdatedAt(data.template.updatedAt)
+      onSaved()
+    } catch (e) {
+      if (e instanceof AdminApiError && e.status === 409) {
         setConflict(true)
         setError('This template was changed in another tab. Reload to get the latest version.')
         return
       }
-      if (!res.ok) throw new Error(data.error ?? 'Save failed')
-      if (typeof data.template?.updatedAt === 'string') setUpdatedAt(data.template.updatedAt)
-      onSaved()
-    } catch (e) {
       setError(e instanceof Error ? e.message : 'Save failed')
     } finally {
       setBusy(false)

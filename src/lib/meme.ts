@@ -2,7 +2,7 @@
 // always produces the same image. No stored meme files — everything is drawn
 // from data, which keeps storage at zero and makes downloads trivial.
 
-import { LINE_BOUNDS, ROTATION_BOUNDS, TEXT_WIDTH_BOUNDS } from './types'
+import { LINE_BOUNDS, MAX_ID_LENGTH, MAX_TEXT_LEN, ROTATION_BOUNDS, TEXT_WIDTH_BOUNDS } from './types'
 import type {
   CaptionSubmission,
   FreeformLine,
@@ -22,10 +22,85 @@ const LEGACY_MEME_PAD_RATIO = 0.2
 export const MEME_TEXT_BOX_PAD_RATIO = 0.15
 
 /** Clamp a numeric value the same way the server validates submissions. */
-export function clampMemeValue(value: number, min: number, max: number): number {
+export function clampMemeValue(value: unknown, min: number, max: number): number {
   const n = Number(value)
   if (!Number.isFinite(n)) return min
   return Math.min(max, Math.max(min, n))
+}
+
+/** Max length the server keeps for a freeform line's colour/stroke strings. */
+const FREE_COLOR_MAX = 20
+/** Max length the server keeps for a freeform line's font string. */
+const FREE_FONT_MAX = 40
+
+/**
+ * Deterministic, runtime-agnostic fallback id for a freeform line that arrived
+ * without a client id. Derived from the line's content (FNV-1a), so the same
+ * line always maps to the same id in both the server and the client — no
+ * shared RNG, crypto or DOM dependency is required.
+ */
+function stableFreeformId(raw: Record<string, unknown>): string {
+  const seed = [
+    raw.text,
+    raw.x,
+    raw.y,
+    raw.w,
+    raw.fontSize,
+    raw.rotation,
+    raw.color,
+    raw.stroke,
+    raw.font,
+    raw.align,
+  ]
+    .map((value) => String(value))
+    .join('|')
+  let hash = 0x811c9dc5
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `line-${(hash >>> 0).toString(16).padStart(8, '0')}`
+}
+
+/**
+ * Normalise one freeform line from untrusted input into the exact shape the
+ * server stores. Returns `null` for entries that are not a usable line (not an
+ * object, or a non-string `text`), which callers drop.
+ *
+ * This is the single source of truth for freeform placement and style: bounds
+ * for x/y/w/fontSize/rotation, colour/stroke/font/align defaults and lengths,
+ * the text length cap, and the stable fallback id. The server lobby and the
+ * client editor both use it so their semantics cannot drift apart.
+ *
+ * A caller may pass an `idFactory` to generate the id for a line that arrived
+ * without one. The server uses this to keep its historical `crypto.randomUUID()`
+ * behaviour (a fresh, unique id per line), while the default stays a
+ * deterministic, runtime-agnostic fallback so client and unit contexts never
+ * gain a crypto dependency.
+ */
+export function normalizeFreeformLine(
+  raw: unknown,
+  maxTextLen: number,
+  idFactory?: () => string,
+): FreeformLine | null {
+  if (!raw || typeof raw !== 'object') return null
+  const b = raw as Record<string, unknown>
+  if (typeof b.text !== 'string') return null
+  const providedId = String(b.id ?? '').slice(0, MAX_ID_LENGTH)
+  return {
+    id: providedId || (idFactory ? idFactory() : stableFreeformId(b)),
+    text: b.text.slice(0, maxTextLen),
+    x: clampMemeValue(b.x, LINE_BOUNDS.xMin, LINE_BOUNDS.xMax),
+    y: clampMemeValue(b.y, LINE_BOUNDS.yMin, LINE_BOUNDS.yMax),
+    w: clampMemeValue(b.w, TEXT_WIDTH_BOUNDS.min, TEXT_WIDTH_BOUNDS.max),
+    fontSize: clampMemeValue(b.fontSize, LINE_BOUNDS.fontSizeMin, LINE_BOUNDS.fontSizeMax),
+    color: typeof b.color === 'string' ? b.color.slice(0, FREE_COLOR_MAX) : '#ffffff',
+    stroke: typeof b.stroke === 'string' ? b.stroke.slice(0, FREE_COLOR_MAX) : '#000000',
+    font: typeof b.font === 'string' ? b.font.slice(0, FREE_FONT_MAX) : 'Impact',
+    align: b.align === 'left' || b.align === 'right' ? b.align : 'center',
+    rotation: clampMemeValue(b.rotation, ROTATION_BOUNDS.min, ROTATION_BOUNDS.max),
+    whiteBackground: b.whiteBackground === true,
+  }
 }
 
 /**
@@ -74,17 +149,12 @@ export function isLightTextColor(color: string): boolean {
 
 /**
  * Keep a freeform line inside the same bounds the server enforces, so the
- * editor preview and the voting canvas cannot drift apart.
+ * editor preview and the voting canvas cannot drift apart. Reuses the shared
+ * normalizer: an editor line already carries a valid id, text (≤ MAX_TEXT_LEN)
+ * and style fields, so normalising only re-clamps the numeric values.
  */
 export function clampFreeformLine(line: FreeformLine): FreeformLine {
-  return {
-    ...line,
-    x: clampMemeValue(line.x, LINE_BOUNDS.xMin, LINE_BOUNDS.xMax),
-    y: clampMemeValue(line.y, LINE_BOUNDS.yMin, LINE_BOUNDS.yMax),
-    w: clampMemeValue(line.w, TEXT_WIDTH_BOUNDS.min, TEXT_WIDTH_BOUNDS.max),
-    fontSize: clampMemeValue(line.fontSize, LINE_BOUNDS.fontSizeMin, LINE_BOUNDS.fontSizeMax),
-    rotation: clampMemeValue(line.rotation, ROTATION_BOUNDS.min, ROTATION_BOUNDS.max),
-  }
+  return normalizeFreeformLine(line, MAX_TEXT_LEN) ?? line
 }
 
 export type MemeResizeHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'

@@ -6,6 +6,7 @@
 import '../src/lib/env' // load the same .env* files as the server (ADMIN_*, PORT, ...)
 import { io, type Socket } from 'socket.io-client'
 import { CHAOS_RULES, SHORT_TEXT_MAX } from '../src/lib/types'
+import { readSetCookies } from '../src/lib/cookies'
 
 const BASE = (process.env.BASE_URL ?? 'http://localhost:3000').replace(/\/+$/, '')
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@localhost'
@@ -46,13 +47,6 @@ function http(pathOrUrl: string, init: RequestInit = {}): Promise<Response> {
 
 async function readJson(res: Response): Promise<any> {
   return res.json().catch(() => null)
-}
-
-function setCookies(res: Response): string[] {
-  const headers = res.headers as Headers & { getSetCookie?: () => string[] }
-  if (typeof headers.getSetCookie === 'function') return headers.getSetCookie()
-  const raw = res.headers.get('set-cookie')
-  return raw ? [raw] : []
 }
 
 function connect(options: { autoVotingReady?: boolean } = {}): Socket {
@@ -145,6 +139,48 @@ function latest<T>(events: T[]): T | undefined {
   return events[events.length - 1]
 }
 
+type LobbyJoin = { code: string; playerId: string }
+
+/**
+ * Set up the standard two-player lobby used by mode-focused E2E cases. The
+ * join waiters are registered before each emit, and the short settle delay is
+ * intentionally retained: these tests inspect the first caption burst next.
+ */
+async function createLobbyPair(options: {
+  host: Socket
+  guest: Socket
+  hostUsername: string
+  guestUsername: string
+  lobbyName: string
+  settings: Record<string, unknown>
+}): Promise<{ host: LobbyJoin; guest: LobbyJoin }> {
+  const hostJoined = waitEvent<LobbyJoin>(options.host, 'lobby:joined', 10000)
+  options.host.emit('lobby:join', {
+    username: options.hostUsername,
+    create: true,
+    isPublic: false,
+    lobbyName: options.lobbyName,
+    settings: options.settings,
+  })
+  const host = await hostJoined
+
+  const guestJoined = waitEvent<LobbyJoin>(options.guest, 'lobby:joined', 10000)
+  options.guest.emit('lobby:join', { username: options.guestUsername, code: host.code })
+  const guest = await guestJoined
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  return { host, guest }
+}
+
+/** Register all start waiters before emitting lobby:start; this ordering is required. */
+async function startCaptionRound(host: Socket, guest: Socket) {
+  const phase = waitEvent<any>(host, 'phase:caption', 15000)
+  const hostTemplate = waitEvent<any>(host, 'caption:template', 15000)
+  const guestTemplate = waitEvent<any>(guest, 'caption:template', 15000)
+  host.emit('lobby:start')
+  const [caption, hostTpl, guestTpl] = await Promise.all([phase, hostTemplate, guestTemplate])
+  return { caption, hostTpl, guestTpl }
+}
+
 function adminHeaders(): Record<string, string> {
   return { Cookie: adminCookie, 'Content-Type': 'application/json' }
 }
@@ -156,7 +192,7 @@ async function loginAdmin(forwardedFor: string) {
     body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
   })
   const body = await readJson(res)
-  const cookies = setCookies(res)
+  const cookies = readSetCookies(res)
   const session =
     cookies
       .map((c) => c.split(';')[0].trim())
@@ -795,11 +831,11 @@ async function runSuite() {
   {
     const H = await openSocket()
     const G = await openSocket()
-    const hJoined = waitEvent<any>(H, 'lobby:joined', 10000)
-    H.emit('lobby:join', {
-      username: 'SameHost',
-      create: true,
-      isPublic: false,
+    await createLobbyPair({
+      host: H,
+      guest: G,
+      hostUsername: 'SameHost',
+      guestUsername: 'SameGuest',
       lobbyName: 'Same Mode',
       settings: {
         mode: 'same',
@@ -810,17 +846,7 @@ async function runSuite() {
         packIds: [pack.id],
       },
     })
-    const h: { code: string } = await hJoined
-    const gJoined = waitEvent<any>(G, 'lobby:joined', 10000)
-    G.emit('lobby:join', { username: 'SameGuest', code: h.code })
-    await gJoined
-    await new Promise((r) => setTimeout(r, 150))
-
-    const phaseP = waitEvent<any>(H, 'phase:caption', 15000)
-    const hTplP = waitEvent<any>(H, 'caption:template', 15000)
-    const gTplP = waitEvent<any>(G, 'caption:template', 15000)
-    H.emit('lobby:start')
-    const [phase, hTpl, gTpl] = await Promise.all([phaseP, hTplP, gTplP])
+    const { caption: phase, hostTpl: hTpl, guestTpl: gTpl } = await startCaptionRound(H, G)
 
     ok(
       'same mode: both players get the same template',
@@ -844,11 +870,11 @@ async function runSuite() {
   {
     const H = await openSocket()
     const G = await openSocket()
-    const hJoined = waitEvent<any>(H, 'lobby:joined', 10000)
-    H.emit('lobby:join', {
-      username: 'RelaxedHost',
-      create: true,
-      isPublic: false,
+    await createLobbyPair({
+      host: H,
+      guest: G,
+      hostUsername: 'RelaxedHost',
+      guestUsername: 'RelaxedGuest',
       lobbyName: 'Relaxed Mode',
       settings: {
         mode: 'relaxed',
@@ -859,17 +885,7 @@ async function runSuite() {
         packIds: [pack.id],
       },
     })
-    const h: { code: string } = await hJoined
-    const gJoined = waitEvent<any>(G, 'lobby:joined', 10000)
-    G.emit('lobby:join', { username: 'RelaxedGuest', code: h.code })
-    await gJoined
-    await new Promise((r) => setTimeout(r, 150))
-
-    const phaseP = waitEvent<any>(H, 'phase:caption', 15000)
-    const hTplP = waitEvent<any>(H, 'caption:template', 15000)
-    const gTplP = waitEvent<any>(G, 'caption:template', 15000)
-    H.emit('lobby:start')
-    const [phase, hTpl, gTpl] = await Promise.all([phaseP, hTplP, gTplP])
+    const { caption: phase, hostTpl: hTpl, guestTpl: gTpl } = await startCaptionRound(H, G)
 
     ok(
       'relaxed mode payload',
@@ -931,11 +947,11 @@ async function runSuite() {
   {
     const H = await openSocket()
     const G = await openSocket()
-    const hJoined = waitEvent<any>(H, 'lobby:joined', 10000)
-    H.emit('lobby:join', {
-      username: 'ChaosHost',
-      create: true,
-      isPublic: false,
+    await createLobbyPair({
+      host: H,
+      guest: G,
+      hostUsername: 'ChaosHost',
+      guestUsername: 'ChaosGuest',
       lobbyName: 'Chaos Mode',
       settings: {
         mode: 'chaos',
@@ -946,17 +962,7 @@ async function runSuite() {
         packIds: [pack.id],
       },
     })
-    const h: { code: string } = await hJoined
-    const gJoined = waitEvent<any>(G, 'lobby:joined', 10000)
-    G.emit('lobby:join', { username: 'ChaosGuest', code: h.code })
-    await gJoined
-    await new Promise((r) => setTimeout(r, 150))
-
-    const phaseP = waitEvent<any>(H, 'phase:caption', 15000)
-    const hTplP = waitEvent<any>(H, 'caption:template', 15000)
-    const gTplP = waitEvent<any>(G, 'caption:template', 15000)
-    H.emit('lobby:start')
-    const [phase, hTpl, gTpl] = await Promise.all([phaseP, hTplP, gTplP])
+    const { caption: phase, hostTpl: hTpl, guestTpl: gTpl } = await startCaptionRound(H, G)
 
     ok(
       'chaos mode: valid rule',

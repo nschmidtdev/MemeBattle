@@ -9,6 +9,7 @@ import {
   uniqueTemplateName,
   type SourceItem,
 } from '@/lib/memeSources'
+import { AdminApiError, adminFetch } from '@/lib/adminClient'
 
 const TITLE_ID = 'imgflip-pack-creator-title'
 const MIN_IMAGE_BYTES = 1024
@@ -155,16 +156,6 @@ interface HoverPreview {
   top: number
 }
 
-class HttpError extends Error {
-  readonly status: number
-
-  constructor(message: string, status: number) {
-    super(message)
-    this.name = 'HttpError'
-    this.status = status
-  }
-}
-
 /** Per-item validation problem: counted as "skipped", not as a hard failure. */
 class SkippableError extends Error {
   constructor(message: string) {
@@ -231,22 +222,12 @@ function canHover(): boolean {
 }
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
-  if (response.status === 401) {
-    window.location.assign('/admin/login')
-    throw new HttpError('Session expired — please sign in again.', 401)
-  }
-
-  const payload: unknown = await response.json().catch(() => null)
-  if (!response.ok) {
-    const message =
-      isRecord(payload) && typeof payload.error === 'string'
-        ? payload.error
-        : `Request failed (HTTP ${response.status})`
-    throw new HttpError(message, response.status)
-  }
+  const payload = await adminFetch<T>(url, init, {
+    onUnauthorized: () => window.location.assign('/admin/login'),
+    errorMessage: (status) => `Request failed (HTTP ${status})`,
+  })
   if (!isRecord(payload)) throw new Error('Unexpected server response')
-  return payload as unknown as T
+  return payload
 }
 
 function memeDetail(meme: SourceItem): string {
@@ -344,7 +325,7 @@ export default function ImgflipPackCreator({ onClose, onImported }: Props) {
       if (!list) throw new Error('Unexpected pack list response.')
       setPacks(list)
     } catch (error) {
-      if (error instanceof HttpError && error.status === 401) return
+      if (error instanceof AdminApiError && error.status === 401) return
       setPacksError(errorMessage(error))
     } finally {
       setPacksLoading(false)
@@ -384,7 +365,7 @@ export default function ImgflipPackCreator({ onClose, onImported }: Props) {
         return next.size === previous.size ? previous : next
       })
     } catch (error) {
-      if (error instanceof HttpError && error.status === 401) return
+      if (error instanceof AdminApiError && error.status === 401) return
       if (sourceRef.current === sourceId) setMemesError(errorMessage(error))
     } finally {
       if (sourceRef.current === sourceId) setMemesLoading(false)
@@ -426,7 +407,7 @@ export default function ImgflipPackCreator({ onClose, onImported }: Props) {
         })
         .catch((error: unknown) => {
           if (searchSeqRef.current !== seq) return
-          if (error instanceof HttpError && error.status === 401) return
+          if (error instanceof AdminApiError && error.status === 401) return
           searchResultsRef.current = []
           setSearchResults([])
           setSearchError(errorMessage(error))
@@ -829,7 +810,7 @@ export default function ImgflipPackCreator({ onClose, onImported }: Props) {
             skipped += items.length - index
             break
           }
-          if (error instanceof HttpError && error.status === 401) {
+          if (error instanceof AdminApiError && error.status === 401) {
             // The browser is already on its way to /admin/login.
             skipped += items.length - index
             break
