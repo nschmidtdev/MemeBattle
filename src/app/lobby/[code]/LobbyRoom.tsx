@@ -590,7 +590,7 @@ export default function LobbyRoom({ code }: { code: string }) {
 
   return (
     <div
-      className={`mx-auto px-3 pb-16 sm:px-4 ${
+      className={`mx-auto px-3 ${state?.phase === 'voting' ? 'pb-2' : 'pb-16'} sm:px-4 ${
         state?.phase === 'gameOver' ||
         state?.phase === 'roundResults' ||
         state?.phase === 'caption'

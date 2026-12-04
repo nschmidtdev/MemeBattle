@@ -123,7 +123,7 @@ export default function VotingView({
 
   return (
     <section className="mx-auto max-w-3xl">
-      <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-2xl uppercase tracking-wide">
           Vote — <span className="text-sun">Round {round}</span>
         </h2>
@@ -158,7 +158,7 @@ export default function VotingView({
               template={meme.template}
               submission={meme.submission}
               maxDim={720}
-              className="max-h-[calc(100dvh-21rem)] w-auto max-w-full sm:max-h-[calc(100dvh-17rem)]"
+              className="max-h-[calc(100dvh-26rem)] w-auto max-w-full sm:max-h-[calc(100dvh-25rem)]"
               onRendered={handleRendered}
             />
             {/* The meme loads behind this cover: it is only revealed (and the
@@ -181,59 +181,58 @@ export default function VotingView({
             )}
           </div>
 
-          <div className="mt-3 flex items-center justify-center gap-2 text-sm text-dim">
-            <span aria-hidden>🎭</span>
-            <span>Anonymous meme</span>
-            {isOwn && (
-              <span className="rounded-full border border-sun/60 bg-sun/10 px-2 py-0.5 text-xs font-semibold text-sun">
-                your meme
-              </span>
-            )}
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-dim">
+            <span className="inline-flex items-center gap-2">
+              <span aria-hidden>🎭</span>
+              <span>Anonymous meme</span>
+              {isOwn && (
+                <span className="rounded-full border border-sun/60 bg-sun/10 px-2 py-0.5 text-xs font-semibold text-sun">
+                  your meme
+                </span>
+              )}
+            </span>
+            <span className="text-[11px]">🤫 Votes stay secret until the results</span>
           </div>
         </div>
 
         {/* sticky footer keeps the vote bar reachable without scrolling */}
-        <div className="sticky bottom-0 z-10 border-t border-line bg-night2/95 p-3 backdrop-blur">
+        <div className="sticky bottom-0 z-10 border-t border-line bg-night2/95 px-3 py-2.5 backdrop-blur">
           {isSpectator ? (
-            <p className="text-center text-sm text-dim">
+            <p className="py-1 text-center text-sm text-dim">
               👀 You didn&apos;t submit a meme this round — spectating.
             </p>
           ) : (
             <>
               {isOwn ? (
-                <p className="text-center text-sm text-dim">
+                <p className="py-1 text-center text-sm text-dim">
                   😎 That&apos;s your masterpiece — you can&apos;t vote on it.
                 </p>
               ) : (
                 <div
-                  className={`grid gap-2 sm:gap-3 ${canDownvote ? 'grid-cols-3' : 'grid-cols-2'}`}
+                  className={`grid gap-2 ${canDownvote ? 'grid-cols-3' : 'grid-cols-2'}`}
                 >
                   {voteButtons.map(({ value, label, emoji, active }) => (
                     <button
                       key={value}
-                      className={`flex flex-col items-center gap-1 rounded-2xl border border-line bg-night2 py-3 transition hover:border-dim hover:bg-card2 active:translate-y-px disabled:cursor-default disabled:opacity-50 disabled:hover:border-line disabled:hover:bg-night2 ${
+                      className={`flex flex-col items-center gap-0.5 rounded-xl border border-line bg-night2 py-2 transition hover:border-dim hover:bg-card2 active:translate-y-px disabled:cursor-default disabled:opacity-50 disabled:hover:border-line disabled:hover:bg-night2 ${
                         myVote === value ? active : ''
                       }`}
                       disabled={!ready}
                       onClick={() => vote(value)}
                     >
-                      <span className="text-3xl leading-none">{emoji}</span>
-                      <span className="text-sm font-bold">{label}</span>
+                      <span className="text-2xl leading-none">{emoji}</span>
+                      <span className="text-xs font-bold">{label}</span>
                     </button>
                   ))}
                 </div>
               )}
 
               {scoresEnabled && (
-                <>
-                  {/* Meme Buddy: one secret pick per round, only on the shown meme. */}
-                  <div className="mt-3 border-t border-line/70 pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-line/70 pt-2">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-bold">🤝 Meme Buddy</p>
-                    <p className="text-[11px] leading-snug text-dim">
-                      One pick per round · you get half of its final points (positive or negative) · the meme gets
-                      +10 per buddy.
+                    <p className="text-[10px] leading-tight text-dim">
+                      One pick per round · half its points · the meme gets +10
                     </p>
                   </div>
                   <div className="flex-none">
@@ -242,7 +241,7 @@ export default function VotingView({
                         <span className="text-xs text-dim">Pick another player&apos;s meme.</span>
                       ) : (
                         <button
-                          className="rounded-xl border border-sun/70 bg-sun/10 px-3 py-2 text-sm font-bold text-sun transition hover:bg-sun/20 active:translate-y-px disabled:cursor-default disabled:opacity-50 disabled:hover:bg-sun/10"
+                          className="rounded-lg border border-sun/70 bg-sun/10 px-3 py-1.5 text-xs font-bold text-sun transition hover:bg-sun/20 active:translate-y-px disabled:cursor-default disabled:opacity-50 disabled:hover:bg-sun/10"
                           title="Make the currently shown meme your Meme Buddy"
                           disabled={!ready}
                           onClick={() => onPickBuddy(current)}
@@ -251,12 +250,12 @@ export default function VotingView({
                         </button>
                       )
                     ) : buddyIsCurrent ? (
-                      <span className="inline-flex rounded-xl border border-sun bg-sun/15 px-3 py-2 text-sm font-bold text-sun ring-2 ring-sun/50">
+                      <span className="inline-flex rounded-lg border border-sun bg-sun/15 px-3 py-1.5 text-xs font-bold text-sun ring-2 ring-sun/50">
                         🤝 Your Meme Buddy
                       </span>
                     ) : (
                       <span
-                        className="inline-flex rounded-xl border border-line bg-night px-3 py-2 text-sm font-semibold text-dim"
+                        className="inline-flex rounded-lg border border-line bg-night px-3 py-1.5 text-xs font-semibold text-dim"
                         title="One Meme Buddy pick per round"
                       >
                         🤝 Meme Buddy picked
@@ -264,19 +263,7 @@ export default function VotingView({
                     )}
                   </div>
                 </div>
-                  </div>
-                </>
               )}
-
-              <p className="mt-3 text-center text-xs text-dim">
-                {!scoresEnabled
-                  ? '🌿 Relaxed round — the votes are just for fun'
-                  : isOwn || ready
-                    ? '🤫 Votes stay secret until the results'
-                    : revealed
-                      ? 'Preparing meme…'
-                      : 'Waiting until everyone received the meme — the timer starts afterwards'}
-              </p>
             </>
           )}
         </div>
